@@ -122,6 +122,17 @@ export const FUENTES: Fuente[] = [
     opacidadDefecto: 0.45,
   },
   {
+    id: "norma_mdl",
+    nombre: "Tratamientos y aprovechamientos (POT)",
+    entidad: "Alcaldía de Medellín",
+    cobertura: "Medellín",
+    url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_22_Tratamientos_Urbanos/MapServer",
+    capas: "0",
+    tipo: "norma",
+    color: "#ea580c",
+    opacidadDefecto: 0.4,
+  },
+  {
     id: "suelo_mdl",
     nombre: "Clasificación del suelo (POT)",
     entidad: "Alcaldía de Medellín",

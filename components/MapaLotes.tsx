@@ -44,6 +44,7 @@ export default function MapaLotes() {
     catastro_mdl: true,
     catastro_retiro: true,
     tratamientos_retiro: false,
+    norma_mdl: false,
     pomca_retiro: false,
     amenaza_mdl: false,
     suelo_mdl: false,
@@ -435,13 +436,41 @@ export default function MapaLotes() {
 
   const precioUpra = resultados?.find((r) => r.id === "precios_upra");
 
-  // Límite de pisos según los tratamientos del PBOT de El Retiro (si el lote cae en uno)
+  // Norma de aprovechamiento según el POT/PBOT disponible (Medellín o El Retiro)
   const normaPisos = useMemo(() => {
-    const t = resultados?.find((r) => r.id === "tratamientos_retiro" && r.estado === "ok" && r.hallazgos.length);
-    if (!t) return null;
-    const pisos = t.hallazgos.map((h) => Number(h.atributos.NO_PISOS)).filter((n) => Number.isFinite(n));
-    const trat = [...new Set(t.hallazgos.map((h) => `${h.atributos.Tratamient ?? ""} ${h.atributos.CODIGO ?? ""}`.trim()))];
-    return { max: pisos.length ? Math.min(...pisos) : null, tratamientos: trat };
+    const num = (v: unknown) => {
+      const n = Number(String(v ?? "").replace(",", "."));
+      return Number.isFinite(n) && String(v ?? "").trim() !== "" ? n : null;
+    };
+    const min = (a: (number | null)[]) => {
+      const v = a.filter((n): n is number => n !== null);
+      return v.length ? Math.min(...v) : null;
+    };
+    const retiro = resultados?.find((r) => r.id === "tratamientos_retiro" && r.estado === "ok" && r.hallazgos.length);
+    if (retiro) {
+      return {
+        fuente: "PBOT El Retiro",
+        max: min(retiro.hallazgos.map((h) => num(h.atributos.NO_PISOS))),
+        tratamientos: [...new Set(retiro.hallazgos.map((h) => `${h.atributos.Tratamient ?? ""} ${h.atributos.CODIGO ?? ""}`.trim()))],
+        ic: null as number | null,
+        densidad: null as number | null,
+        alturaTexto: null as string | null,
+      };
+    }
+    const mdl = resultados?.find((r) => r.id === "norma_mdl" && r.estado === "ok" && r.hallazgos.length);
+    if (mdl) {
+      const at = mdl.hallazgos.map((h) => h.atributos);
+      const alturas = [...new Set(at.map((a) => String(a.alturanormativa ?? "").trim()).filter((v) => v && v !== "N/A"))];
+      return {
+        fuente: "POT Medellín",
+        max: min(at.map((a) => num(a.alturanormativa))),
+        tratamientos: [...new Set(at.map((a) => `${a.tratamiento ?? ""} (${a.codigo_tramiento ?? ""})`.trim()))],
+        ic: min(at.map((a) => num(a.indiceconstruccmax))),
+        densidad: min(at.map((a) => num(a.densidadmax))),
+        alturaTexto: alturas.filter((v) => num(v) === null).join(", ") || null,
+      };
+    }
+    return null;
   }, [resultados]);
   useEffect(() => {
     if (normaPisos?.max && normaPisos.max > 0) setPisos(normaPisos.max);
@@ -647,11 +676,35 @@ export default function MapaLotes() {
               </p>
             )}
             {normaPisos && (
-              <p className={normaPisos.max !== null && pisos > normaPisos.max ? "aviso" : "meta"}>
-                PBOT El Retiro: {normaPisos.tratamientos.join(", ")}
-                {normaPisos.max ? ` · máximo ${normaPisos.max} pisos` : " · el PBOT no asigna pisos a esta zona"}
-                {normaPisos.max !== null && normaPisos.max > 0 && pisos > normaPisos.max ? " — estás proyectando más de lo permitido" : ""}
-              </p>
+              <div className={normaPisos.max !== null && normaPisos.max > 0 && pisos > normaPisos.max ? "aviso" : "norma"}>
+                <b>{normaPisos.fuente}</b>: {normaPisos.tratamientos.join(", ")}
+                <ul>
+                  <li>
+                    Altura:{" "}
+                    {normaPisos.max
+                      ? `máximo ${normaPisos.max} pisos`
+                      : normaPisos.alturaTexto
+                        ? `${normaPisos.alturaTexto} (depende del frente y la vía; ver ficha normativa)`
+                        : "sin altura asignada en esta zona"}
+                  </li>
+                  {normaPisos.ic !== null && (
+                    <li>
+                      Índice de construcción máx. {String(normaPisos.ic).replace(".", ",")} → hasta{" "}
+                      <b>{fmt(normaPisos.ic * areaLote)} m²</b> construidos
+                      {obra.areaConstruida > normaPisos.ic * areaLote ? " (tu proyección lo supera)" : ""}
+                    </li>
+                  )}
+                  {normaPisos.densidad !== null && (
+                    <li>
+                      Densidad máx. {fmt(normaPisos.densidad)} viviendas/ha → hasta{" "}
+                      <b>{fmt(Math.floor((normaPisos.densidad * areaLote) / 10000))} viviendas</b>
+                    </li>
+                  )}
+                </ul>
+                {normaPisos.max !== null && normaPisos.max > 0 && pisos > normaPisos.max && (
+                  <small>Estás proyectando más pisos de los permitidos.</small>
+                )}
+              </div>
             )}
             {!obra.huella && <p className="aviso">Con ese retiro no queda área para construir.</p>}
             <button className="primario ancho" onClick={() => setVista3d((v) => !v)}>
