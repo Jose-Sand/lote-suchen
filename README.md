@@ -23,6 +23,7 @@ npm run dev
 ```
 
 ## Pendiente
+- PBOT rural de El Retiro (suelos de protección, retiros a quebradas): está en un servidor propio de la alcaldía que no responde desde fuera.
 - Catastro departamental (Gerencia de Catastro de Antioquia) para predios fuera de Medellín y El Retiro.
 - Rondas hídricas y determinantes de Cornare / Corantioquia.
 - Lotes en venta (alianzas con inmobiliarias o publicación directa).

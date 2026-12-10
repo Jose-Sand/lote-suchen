@@ -22,7 +22,9 @@ export async function POST(req: Request) {
   const pad = 0.01;
 
   const fuentes = FUENTES.filter((f) => f.tipo !== "predios");
-  const resultados = await Promise.all(fuentes.map((f) => identificar(f, anillo, ext, pad)));
+  const resultados = await Promise.all(
+    fuentes.map((f) => (f.modo === "vector" ? consultarVector(f, anillo) : identificar(f, anillo, ext, pad))),
+  );
   return Response.json({ resultados });
 }
 
@@ -57,6 +59,46 @@ async function identificar(f: Fuente, anillo: number[][], ext: number[], pad: nu
       vistos.add(clave);
       hallazgos.push({ capa: res.layerName as string, atributos });
       if (hallazgos.length >= 25) break;
+    }
+    return { ...base, estado: "ok", hallazgos };
+  } catch {
+    return { ...base, estado: "error", hallazgos: [] };
+  }
+}
+
+// Fuentes publicadas como FeatureServer (ArcGIS Online): query por intersección con el lote.
+async function consultarVector(f: Fuente, anillo: number[][]): Promise<Resultado> {
+  const base = { id: f.id, nombre: f.nombre, entidad: f.entidad, tipo: f.tipo };
+  const params = new URLSearchParams({
+    geometry: JSON.stringify({ rings: [anillo], spatialReference: { wkid: 4326 } }),
+    geometryType: "esriGeometryPolygon",
+    inSR: "4326",
+    spatialRel: "esriSpatialRelIntersects",
+    outFields: (f.campos ?? ["*"]).join(","),
+    returnGeometry: "false",
+    resultRecordCount: "25",
+    f: "json",
+  });
+  try {
+    const capas = (f.capas ?? "0").split(",");
+    const hallazgos: Resultado["hallazgos"] = [];
+    const vistos = new Set<string>();
+    for (const c of capas) {
+      const r = await fetch(`${f.url}/${c}/query`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: params,
+        signal: AbortSignal.timeout(12000),
+      });
+      const j = await r.json();
+      if (j.error || !Array.isArray(j.features)) return { ...base, estado: "error", hallazgos: [] };
+      for (const ft of j.features) {
+        const atributos = limpiar(ft.attributes ?? {});
+        const clave = JSON.stringify(atributos);
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        hallazgos.push({ capa: f.nombre, atributos });
+      }
     }
     return { ...base, estado: "ok", hallazgos };
   } catch {

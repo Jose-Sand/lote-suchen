@@ -43,6 +43,8 @@ export default function MapaLotes() {
     precios_upra: false,
     catastro_mdl: true,
     catastro_retiro: true,
+    tratamientos_retiro: false,
+    pomca_retiro: false,
     amenaza_mdl: false,
     suelo_mdl: false,
   });
@@ -144,13 +146,23 @@ export default function MapaLotes() {
     m.on("load", () => {
       for (const f of FUENTES_VECTOR) {
         m.addSource(`v_${f.id}`, { type: "geojson", data: VACIO });
-        m.addLayer({
-          id: `v_${f.id}`,
-          type: "line",
-          source: `v_${f.id}`,
-          minzoom: ZOOM_VECTOR,
-          paint: { "line-color": f.color, "line-width": 1.2, "line-opacity": f.opacidadDefecto },
-        });
+        if (f.estilo === "relleno") {
+          m.addLayer({
+            id: `v_${f.id}`,
+            type: "fill",
+            source: `v_${f.id}`,
+            minzoom: ZOOM_VECTOR,
+            paint: { "fill-color": f.color, "fill-opacity": f.opacidadDefecto, "fill-outline-color": f.color },
+          });
+        } else {
+          m.addLayer({
+            id: `v_${f.id}`,
+            type: "line",
+            source: `v_${f.id}`,
+            minzoom: ZOOM_VECTOR,
+            paint: { "line-color": f.color, "line-width": 1.2, "line-opacity": f.opacidadDefecto },
+          });
+        }
       }
       m.addSource("lote", { type: "geojson", data: VACIO });
       m.addSource("borrador", { type: "geojson", data: VACIO });
@@ -243,7 +255,7 @@ export default function MapaLotes() {
             geometryType: "esriGeometryEnvelope",
             inSR: "4326",
             spatialRel: "esriSpatialRelIntersects",
-            outFields: "npn",
+            outFields: (f.campos ?? []).join(",") || "OBJECTID",
             returnGeometry: "true",
             outSR: "4326",
             maxAllowableOffset: "0.000005",
@@ -410,7 +422,9 @@ export default function MapaLotes() {
       }
       if (r.tipo === "norma") {
         const txt = JSON.stringify(r.hallazgos).toLowerCase();
-        if (txt.includes("protecci")) alertas.push("Suelo de protección según el POT");
+        if (txt.includes("protecci")) alertas.push(`Suelo de protección: ${r.nombre} (${r.entidad})`);
+        else if (r.id === "tratamientos_retiro" && txt.includes("conservaci"))
+          dudas.push("Tratamiento de conservación en el PBOT: confirmar si permite construir");
       }
     }
     if (relieve && relieve.pendientePromedio > 45) alertas.push(`Pendiente muy fuerte (${fmt(relieve.pendientePromedio)} % promedio)`);
@@ -420,6 +434,18 @@ export default function MapaLotes() {
   }, [resultados, relieve]);
 
   const precioUpra = resultados?.find((r) => r.id === "precios_upra");
+
+  // Límite de pisos según los tratamientos del PBOT de El Retiro (si el lote cae en uno)
+  const normaPisos = useMemo(() => {
+    const t = resultados?.find((r) => r.id === "tratamientos_retiro" && r.estado === "ok" && r.hallazgos.length);
+    if (!t) return null;
+    const pisos = t.hallazgos.map((h) => Number(h.atributos.NO_PISOS)).filter((n) => Number.isFinite(n));
+    const trat = [...new Set(t.hallazgos.map((h) => `${h.atributos.Tratamient ?? ""} ${h.atributos.CODIGO ?? ""}`.trim()))];
+    return { max: pisos.length ? Math.min(...pisos) : null, tratamientos: trat };
+  }, [resultados]);
+  useEffect(() => {
+    if (normaPisos?.max && normaPisos.max > 0) setPisos(normaPisos.max);
+  }, [normaPisos]);
   const areaLote = lote ? turf.area(lote) : 0;
   const valorNum = Number(valorM2.replace(/\D/g, ""));
 
@@ -618,6 +644,13 @@ export default function MapaLotes() {
             {relieve && (
               <p className="meta">
                 Explanación aproximada para nivelar el lote: <b>{fmt(relieve.movimientoTierra)} m³</b> de corte y relleno.
+              </p>
+            )}
+            {normaPisos && (
+              <p className={normaPisos.max !== null && pisos > normaPisos.max ? "aviso" : "meta"}>
+                PBOT El Retiro: {normaPisos.tratamientos.join(", ")}
+                {normaPisos.max ? ` · máximo ${normaPisos.max} pisos` : " · el PBOT no asigna pisos a esta zona"}
+                {normaPisos.max !== null && normaPisos.max > 0 && pisos > normaPisos.max ? " — estás proyectando más de lo permitido" : ""}
               </p>
             )}
             {!obra.huella && <p className="aviso">Con ese retiro no queda área para construir.</p>}

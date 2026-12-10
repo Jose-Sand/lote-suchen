@@ -16,7 +16,14 @@ export type Fuente = {
   opacidadDefecto: number;
   /** "imagen" = MapServer /export vía proxy; "vector" = FeatureServer consultado como GeoJSON */
   modo?: "imagen" | "vector";
+  /** Campos a pedir/mostrar (solo fuentes vector) */
+  campos?: string[];
+  /** Cómo dibujar una fuente vector: solo borde o relleno suave */
+  estilo?: "linea" | "relleno";
 };
+
+const RETIRO_PBOT =
+  "https://services5.arcgis.com/sW8pTuQa4miJB8KJ/arcgis/rest/services/CARTOGRAFÍA_MUNICIPIO_DE_EL_RETIRO_WFL1/FeatureServer";
 
 export const FUENTES: Fuente[] = [
   {
@@ -72,6 +79,36 @@ export const FUENTES: Fuente[] = [
     color: "#0891b2",
     opacidadDefecto: 0.9,
     modo: "vector",
+    campos: ["npn"],
+    estilo: "linea",
+  },
+  {
+    id: "tratamientos_retiro",
+    nombre: "Tratamientos urbanísticos y pisos (PBOT)",
+    entidad: "Alcaldía de El Retiro",
+    cobertura: "El Retiro (urbano)",
+    url: RETIRO_PBOT,
+    capas: "3",
+    tipo: "norma",
+    color: "#db2777",
+    opacidadDefecto: 0.35,
+    modo: "vector",
+    campos: ["Tratamient", "CODIGO", "NO_PISOS"],
+    estilo: "relleno",
+  },
+  {
+    id: "pomca_retiro",
+    nombre: "Zonificación ambiental POMCA",
+    entidad: "Cornare / Alcaldía de El Retiro",
+    cobertura: "El Retiro",
+    url: RETIRO_PBOT,
+    capas: "15",
+    tipo: "norma",
+    color: "#65a30d",
+    opacidadDefecto: 0.3,
+    modo: "vector",
+    campos: ["ZONIFICACI", "ZON_USO", "SUBZON_USO", "CUENCA"],
+    estilo: "relleno",
   },
   {
     id: "amenaza_mdl",
