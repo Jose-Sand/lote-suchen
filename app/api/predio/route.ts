@@ -1,6 +1,16 @@
 import { fuentePorId } from "@/lib/fuentes";
 
-// Devuelve el polígono del predio (catastro de Medellín) que contiene el punto.
+type Predio = {
+  fuente: string;
+  codigo?: string;
+  area?: number;
+  tipo?: string;
+  matricula?: string;
+  ficha?: string;
+};
+
+// Devuelve el polígono del predio que contiene el punto, buscando en los
+// catastros disponibles (Medellín y El Retiro).
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const lng = Number(sp.get("lng"));
@@ -8,24 +18,66 @@ export async function GET(req: Request) {
   if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
     return Response.json({ error: "coordenadas inválidas" }, { status: 400 });
   }
-  const f = fuentePorId("catastro_mdl")!;
+
+  const consultas: (() => Promise<GeoJSON.Feature | null>)[] = [
+    () => medellin(lng, lat),
+    () => retiro(lng, lat, "4"),
+    () => retiro(lng, lat, "5"),
+  ];
+  // Se consultan en paralelo y se toma el primero que tenga predio.
+  const res = await Promise.allSettled(consultas.map((c) => c()));
+  for (const r of res) {
+    if (r.status === "fulfilled" && r.value) return Response.json({ encontrado: true, feature: r.value });
+  }
+  const todosFallaron = res.every((r) => r.status === "rejected");
+  return Response.json(
+    todosFallaron ? { encontrado: false, error: "Los catastros no respondieron en este momento." } : { encontrado: false },
+  );
+}
+
+async function consultar(url: string, outFields: string, lng: number, lat: number) {
   const params = new URLSearchParams({
-    geometry: JSON.stringify({ x: lng, y: lat, spatialReference: { wkid: 4326 } }),
+    geometry: `${lng},${lat}`,
     geometryType: "esriGeometryPoint",
     inSR: "4326",
     spatialRel: "esriSpatialRelIntersects",
-    outFields: "cbml,area_lote,tipo_lote,subtipo_lote,numero_predio",
+    outFields,
     returnGeometry: "true",
     outSR: "4326",
     f: "geojson",
   });
-  try {
-    const r = await fetch(`${f.url}/${f.capas}/query?${params}`, { signal: AbortSignal.timeout(15000) });
-    const j = await r.json();
-    const feat = j?.features?.[0];
-    if (!feat) return Response.json({ encontrado: false });
-    return Response.json({ encontrado: true, feature: feat });
-  } catch (e) {
-    return Response.json({ encontrado: false, error: "El catastro de Medellín no respondió" }, { status: 502 });
-  }
+  const r = await fetch(`${url}/query?${params}`, { signal: AbortSignal.timeout(12000) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message ?? "error");
+  return (j.features?.[0] as GeoJSON.Feature | undefined) ?? null;
+}
+
+async function medellin(lng: number, lat: number) {
+  const f = fuentePorId("catastro_mdl")!;
+  const feat = await consultar(`${f.url}/${f.capas}`, "cbml,area_lote,tipo_lote", lng, lat);
+  if (!feat) return null;
+  const p = feat.properties ?? {};
+  const props: Predio = {
+    fuente: "Catastro de Medellín",
+    codigo: p.cbml ? `CBML ${p.cbml}` : undefined,
+    area: p.area_lote ?? undefined,
+    tipo: p.tipo_lote ?? undefined,
+  };
+  return { ...feat, properties: props };
+}
+
+async function retiro(lng: number, lat: number, capa: string) {
+  const f = fuentePorId("catastro_retiro")!;
+  const feat = await consultar(`${f.url}/${capa}`, "npn,area_geo,matricula,ficha", lng, lat);
+  if (!feat) return null;
+  const p = feat.properties ?? {};
+  const props: Predio = {
+    fuente: "Catastro de El Retiro",
+    codigo: p.npn ? `NPN ${p.npn}` : undefined,
+    area: p.area_geo ?? undefined,
+    tipo: capa === "4" ? "rural" : "urbano",
+    matricula: p.matricula ? String(p.matricula) : undefined,
+    ficha: p.ficha ? String(p.ficha) : undefined,
+  };
+  return { ...feat, properties: props };
 }

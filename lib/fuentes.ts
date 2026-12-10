@@ -14,6 +14,8 @@ export type Fuente = {
   tipo: "restriccion" | "amenaza" | "norma" | "precio" | "predios";
   color: string;
   opacidadDefecto: number;
+  /** "imagen" = MapServer /export vía proxy; "vector" = FeatureServer consultado como GeoJSON */
+  modo?: "imagen" | "vector";
 };
 
 export const FUENTES: Fuente[] = [
@@ -58,6 +60,18 @@ export const FUENTES: Fuente[] = [
     tipo: "predios",
     color: "#1d4ed8",
     opacidadDefecto: 0.8,
+  },
+  {
+    id: "catastro_retiro",
+    nombre: "Predios (catastro El Retiro)",
+    entidad: "Alcaldía de El Retiro",
+    cobertura: "El Retiro",
+    url: "https://services5.arcgis.com/sW8pTuQa4miJB8KJ/arcgis/rest/services/Catastro/FeatureServer",
+    capas: "4,5", // 4 = terreno rural, 5 = terreno urbano
+    tipo: "predios",
+    color: "#0891b2",
+    opacidadDefecto: 0.9,
+    modo: "vector",
   },
   {
     id: "amenaza_mdl",

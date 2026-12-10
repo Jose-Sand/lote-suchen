@@ -6,6 +6,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import * as turf from "@turf/turf";
 import type { Feature, Polygon } from "geojson";
 import { FUENTES } from "@/lib/fuentes";
+
+const FUENTES_IMAGEN = FUENTES.filter((f) => f.modo !== "vector");
+const FUENTES_VECTOR = FUENTES.filter((f) => f.modo === "vector");
+const ZOOM_VECTOR = 14;
 import { TERRARIUM, analizarRelieve, type Relieve } from "@/lib/dem";
 
 type Hallazgo = { capa: string; atributos: Record<string, unknown> };
@@ -38,6 +42,7 @@ export default function MapaLotes() {
     amenaza_sgc: false,
     precios_upra: false,
     catastro_mdl: true,
+    catastro_retiro: true,
     amenaza_mdl: false,
     suelo_mdl: false,
   });
@@ -101,7 +106,7 @@ export default function MapaLotes() {
             attribution: "Elevación: AWS Terrain Tiles (SRTM)",
           },
           ...Object.fromEntries(
-            FUENTES.map((f) => [
+            FUENTES_IMAGEN.map((f) => [
               `f_${f.id}`,
               {
                 type: "raster" as const,
@@ -121,7 +126,7 @@ export default function MapaLotes() {
             source: "dem",
             paint: { "hillshade-exaggeration": 0.35, "hillshade-shadow-color": "#2b2118" },
           },
-          ...FUENTES.map((f) => ({
+          ...FUENTES_IMAGEN.map((f) => ({
             id: `f_${f.id}`,
             type: "raster" as const,
             source: `f_${f.id}`,
@@ -137,6 +142,16 @@ export default function MapaLotes() {
     m.addControl(new maplibregl.GeolocateControl({}), "top-right");
 
     m.on("load", () => {
+      for (const f of FUENTES_VECTOR) {
+        m.addSource(`v_${f.id}`, { type: "geojson", data: VACIO });
+        m.addLayer({
+          id: `v_${f.id}`,
+          type: "line",
+          source: `v_${f.id}`,
+          minzoom: ZOOM_VECTOR,
+          paint: { "line-color": f.color, "line-width": 1.2, "line-opacity": f.opacidadDefecto },
+        });
+      }
       m.addSource("lote", { type: "geojson", data: VACIO });
       m.addSource("borrador", { type: "geojson", data: VACIO });
       m.addSource("obra", { type: "geojson", data: VACIO });
@@ -181,6 +196,8 @@ export default function MapaLotes() {
       }
     });
 
+    m.on("moveend", () => cargarVectores());
+
     mapa.current = m;
     return () => {
       m.remove();
@@ -201,8 +218,48 @@ export default function MapaLotes() {
     m.setLayoutProperty("sat", "visibility", satelite ? "visible" : "none");
     m.setLayoutProperty("osm", "visibility", satelite ? "none" : "visible");
     m.setLayoutProperty("nombres", "visibility", satelite ? "visible" : "none");
-    for (const f of FUENTES) m.setLayoutProperty(`f_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
+    for (const f of FUENTES_IMAGEN) m.setLayoutProperty(`f_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
+    for (const f of FUENTES_VECTOR) m.setLayoutProperty(`v_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
+    capasRef.current = capasOn;
+    cargarVectores();
   }, [satelite, capasOn, listo]);
+
+  // Linderos de catastros publicados como FeatureServer: se piden solo para la zona visible.
+  const capasRef = useRef(capasOn);
+  const pedidoVector = useRef(0);
+  async function cargarVectores() {
+    const m = mapa.current;
+    if (!m || !m.isStyleLoaded() || m.getZoom() < ZOOM_VECTOR) return;
+    const b = m.getBounds();
+    const env = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
+    const id = ++pedidoVector.current;
+    for (const f of FUENTES_VECTOR) {
+      if (!capasRef.current[f.id]) continue;
+      const capas = (f.capas ?? "0").split(",");
+      const partes = await Promise.allSettled(
+        capas.map(async (c) => {
+          const params = new URLSearchParams({
+            geometry: env,
+            geometryType: "esriGeometryEnvelope",
+            inSR: "4326",
+            spatialRel: "esriSpatialRelIntersects",
+            outFields: "npn",
+            returnGeometry: "true",
+            outSR: "4326",
+            maxAllowableOffset: "0.000005",
+            resultRecordCount: "2000",
+            f: "geojson",
+          });
+          const r = await fetch(`${f.url}/${c}/query?${params}`);
+          const j = await r.json();
+          return (j.features ?? []) as GeoJSON.Feature[];
+        }),
+      );
+      if (id !== pedidoVector.current) return; // hubo un movimiento más reciente
+      const feats = partes.flatMap((p) => (p.status === "fulfilled" ? p.value : []));
+      (m.getSource(`v_${f.id}`) as GeoJSONSource | undefined)?.setData(turf.featureCollection(feats));
+    }
+  }
 
   useEffect(() => {
     const m = mapa.current;
@@ -270,14 +327,14 @@ export default function MapaLotes() {
 
   // ---------- Acciones ----------
   async function buscarPredio(p: [number, number]) {
-    setAviso("Buscando predio en el catastro de Medellín…");
+    setAviso("Buscando el predio en el catastro…");
     try {
       const r = await fetch(`/api/predio?lng=${p[0]}&lat=${p[1]}`);
       const j = await r.json();
       if (!j.encontrado) {
         setAviso(
           j.error ??
-            "No hay predio del catastro de Medellín en ese punto. Fuera de Medellín, usa «Dibujar lote» para marcar el terreno.",
+            "No hay predio de los catastros disponibles (Medellín y El Retiro) en ese punto. En otros municipios, usa «Dibujar lote» para marcar el terreno.",
         );
         return;
       }
@@ -289,7 +346,7 @@ export default function MapaLotes() {
       setInfoPredio(f.properties ?? null);
       seleccionarLote(poly);
     } catch {
-      setAviso("No se pudo consultar el catastro de Medellín en este momento.");
+      setAviso("No se pudo consultar el catastro en este momento.");
     }
   }
 
@@ -388,7 +445,7 @@ export default function MapaLotes() {
           </div>
           <p className="ayuda">
             {modo === "predio"
-              ? "Toca un predio en Medellín (acércate hasta ver los linderos azules)."
+              ? "Toca un predio en Medellín o El Retiro (acércate hasta ver los linderos)."
               : "Toca el mapa para marcar las esquinas del terreno y luego ciérralo."}
           </p>
           {modo === "dibujar" && (
@@ -427,8 +484,11 @@ export default function MapaLotes() {
             </div>
             {infoPredio && (
               <p className="meta">
-                Predio CBML {String(infoPredio.cbml ?? "—")} · {String(infoPredio.tipo_lote ?? "")}{" "}
-                {infoPredio.area_lote ? `· área catastral ${fmt(Number(infoPredio.area_lote))} m²` : ""}
+                {String(infoPredio.fuente ?? "Catastro")}: {String(infoPredio.codigo ?? "predio sin código")}
+                {infoPredio.tipo ? ` · ${String(infoPredio.tipo)}` : ""}
+                {infoPredio.area ? ` · área catastral ${fmt(Number(infoPredio.area))} m²` : ""}
+                {infoPredio.matricula ? ` · matrícula inmobiliaria ${String(infoPredio.matricula)}` : ""}
+                {infoPredio.ficha ? ` · ficha ${String(infoPredio.ficha)}` : ""}
               </p>
             )}
 
@@ -597,7 +657,7 @@ export default function MapaLotes() {
         </section>
 
         <footer>
-          Datos: Minambiente (RUNAP), SGC, UPRA, Alcaldía de Medellín, AWS Terrain Tiles, Esri, OpenStreetMap. Pendientes
+          Datos: Minambiente (RUNAP), SGC, UPRA, Alcaldías de Medellín y El Retiro, AWS Terrain Tiles, Esri, OpenStreetMap. Pendientes
           calculadas con un modelo de ~30 m: sirven para comparar lotes, no para diseñar.
         </footer>
       </aside>
