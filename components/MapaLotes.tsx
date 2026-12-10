@@ -1,0 +1,596 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import * as turf from "@turf/turf";
+import type { Feature, Polygon } from "geojson";
+import { FUENTES } from "@/lib/fuentes";
+import { TERRARIUM, analizarRelieve, type Relieve } from "@/lib/dem";
+
+type Hallazgo = { capa: string; atributos: Record<string, unknown> };
+type ResultadoFuente = {
+  id: string;
+  nombre: string;
+  entidad: string;
+  tipo: string;
+  estado: "ok" | "error";
+  hallazgos: Hallazgo[];
+};
+type Modo = "predio" | "dibujar";
+
+const VACIO = turf.featureCollection([]);
+const fmt = (n: number, d = 0) => n.toLocaleString("es-CO", { maximumFractionDigits: d });
+const cop = (n: number) => n.toLocaleString("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
+
+export default function MapaLotes() {
+  const contenedor = useRef<HTMLDivElement>(null);
+  const mapa = useRef<MLMap | null>(null);
+  const modoRef = useRef<Modo>("predio");
+  const verticesRef = useRef<[number, number][]>([]);
+
+  const [listo, setListo] = useState(false);
+  const [modo, setModo] = useState<Modo>("predio");
+  const [satelite, setSatelite] = useState(true);
+  const [vista3d, setVista3d] = useState(false);
+  const [capasOn, setCapasOn] = useState<Record<string, boolean>>({
+    areas_protegidas: true,
+    amenaza_sgc: false,
+    precios_upra: false,
+    catastro_mdl: true,
+    amenaza_mdl: false,
+    suelo_mdl: false,
+  });
+  const [vertices, setVertices] = useState<[number, number][]>([]);
+  const [lote, setLote] = useState<Feature<Polygon> | null>(null);
+  const [infoPredio, setInfoPredio] = useState<Record<string, unknown> | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [resultados, setResultados] = useState<ResultadoFuente[] | null>(null);
+  const [relieve, setRelieve] = useState<Relieve | null>(null);
+  const [valorM2, setValorM2] = useState<string>("");
+
+  // Parámetros de la obra proyectada
+  const [pisos, setPisos] = useState(3);
+  const [alturaPiso, setAlturaPiso] = useState(3);
+  const [ocupacion, setOcupacion] = useState(60);
+  const [retiro, setRetiro] = useState(3);
+
+  // ---------- Inicialización del mapa ----------
+  useEffect(() => {
+    if (!contenedor.current || mapa.current) return;
+    const origen = window.location.origin;
+    const m = new maplibregl.Map({
+      container: contenedor.current,
+      center: [-75.52, 6.2],
+      zoom: 9.2,
+      maxPitch: 80,
+      attributionControl: { compact: true },
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: "raster",
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "© OpenStreetMap",
+          },
+          sat: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "Imágenes © Esri, Maxar, Earthstar Geographics",
+          },
+          dem: {
+            type: "raster-dem",
+            tiles: [TERRARIUM],
+            encoding: "terrarium",
+            tileSize: 256,
+            maxzoom: 14,
+            attribution: "Elevación: AWS Terrain Tiles (SRTM)",
+          },
+          ...Object.fromEntries(
+            FUENTES.map((f) => [
+              `f_${f.id}`,
+              {
+                type: "raster" as const,
+                tiles: [`${origen}/api/tiles/${f.id}?bbox={bbox-epsg-3857}`],
+                tileSize: 256,
+                attribution: f.entidad,
+              },
+            ]),
+          ),
+        },
+        layers: [
+          { id: "osm", type: "raster", source: "osm", layout: { visibility: "none" } },
+          { id: "sat", type: "raster", source: "sat" },
+          {
+            id: "sombras",
+            type: "hillshade",
+            source: "dem",
+            paint: { "hillshade-exaggeration": 0.35, "hillshade-shadow-color": "#2b2118" },
+          },
+          ...FUENTES.map((f) => ({
+            id: `f_${f.id}`,
+            type: "raster" as const,
+            source: `f_${f.id}`,
+            minzoom: f.cobertura === "Medellín" ? 13 : 0,
+            paint: { "raster-opacity": f.opacidadDefecto },
+          })),
+        ],
+      },
+    });
+    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+    m.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+    m.addControl(new maplibregl.GeolocateControl({}), "top-right");
+
+    m.on("load", () => {
+      m.addSource("lote", { type: "geojson", data: VACIO });
+      m.addSource("borrador", { type: "geojson", data: VACIO });
+      m.addSource("obra", { type: "geojson", data: VACIO });
+      m.addLayer({ id: "lote-relleno", type: "fill", source: "lote", paint: { "fill-color": "#facc15", "fill-opacity": 0.18 } });
+      m.addLayer({ id: "lote-borde", type: "line", source: "lote", paint: { "line-color": "#facc15", "line-width": 3 } });
+      m.addLayer({
+        id: "borrador-linea",
+        type: "line",
+        source: "borrador",
+        filter: ["==", "$type", "LineString"],
+        paint: { "line-color": "#fde047", "line-width": 2, "line-dasharray": [2, 1] },
+      });
+      m.addLayer({
+        id: "borrador-puntos",
+        type: "circle",
+        source: "borrador",
+        filter: ["==", "$type", "Point"],
+        paint: { "circle-radius": 5, "circle-color": "#fde047", "circle-stroke-color": "#1c1917", "circle-stroke-width": 1.5 },
+      });
+      m.addLayer({
+        id: "obra-3d",
+        type: "fill-extrusion",
+        source: "obra",
+        paint: {
+          "fill-extrusion-color": "#f5f5f4",
+          "fill-extrusion-height": ["get", "altura"],
+          "fill-extrusion-base": 0,
+          "fill-extrusion-opacity": 0.92,
+          "fill-extrusion-vertical-gradient": true,
+        },
+      });
+      setListo(true);
+    });
+
+    m.on("click", (e) => {
+      const p: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      if (modoRef.current === "dibujar") {
+        verticesRef.current = [...verticesRef.current, p];
+        setVertices(verticesRef.current);
+      } else {
+        buscarPredio(p);
+      }
+    });
+
+    mapa.current = m;
+    return () => {
+      m.remove();
+      mapa.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    modoRef.current = modo;
+    if (mapa.current) mapa.current.getCanvas().style.cursor = modo === "dibujar" ? "crosshair" : "pointer";
+  }, [modo, listo]);
+
+  // ---------- Capas y vistas ----------
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    m.setLayoutProperty("sat", "visibility", satelite ? "visible" : "none");
+    m.setLayoutProperty("osm", "visibility", satelite ? "none" : "visible");
+    for (const f of FUENTES) m.setLayoutProperty(`f_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
+  }, [satelite, capasOn, listo]);
+
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    if (vista3d) {
+      m.setTerrain({ source: "dem", exaggeration: 1.4 });
+      m.easeTo({ pitch: 62, duration: 900 });
+    } else {
+      m.setTerrain(null);
+      m.easeTo({ pitch: 0, duration: 700 });
+    }
+  }, [vista3d, listo]);
+
+  // Borrador del dibujo
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    const feats: GeoJSON.Feature[] = vertices.map((v) => turf.point(v));
+    if (vertices.length > 1) feats.push(turf.lineString(vertices));
+    (m.getSource("borrador") as GeoJSONSource).setData(turf.featureCollection(feats));
+  }, [vertices, listo]);
+
+  // Lote seleccionado
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    (m.getSource("lote") as GeoJSONSource).setData(lote ?? VACIO);
+  }, [lote, listo]);
+
+  // ---------- Obra proyectada ----------
+  const obra = useMemo(() => {
+    if (!lote) return null;
+    const areaLote = turf.area(lote);
+    let huella: Feature<Polygon> | null = null;
+    try {
+      const b = retiro > 0 ? turf.buffer(lote, -retiro, { units: "meters" }) : lote;
+      if (b && b.geometry.type === "Polygon") huella = b as Feature<Polygon>;
+      else if (b && b.geometry.type === "MultiPolygon") {
+        const partes = b.geometry.coordinates.map((c) => turf.polygon(c));
+        huella = partes.sort((a, z) => turf.area(z) - turf.area(a))[0];
+      }
+    } catch {
+      huella = null;
+    }
+    if (!huella) return { areaLote, huella: null, areaHuella: 0, areaConstruida: 0, altura: 0 };
+    const objetivo = areaLote * (ocupacion / 100);
+    let areaHuella = turf.area(huella);
+    if (areaHuella > objetivo) {
+      huella = turf.transformScale(huella, Math.sqrt(objetivo / areaHuella)) as Feature<Polygon>;
+      areaHuella = turf.area(huella);
+    }
+    const altura = pisos * alturaPiso;
+    return { areaLote, huella, areaHuella, areaConstruida: areaHuella * pisos, altura };
+  }, [lote, retiro, ocupacion, pisos, alturaPiso]);
+
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    const data =
+      obra?.huella && vista3d
+        ? turf.featureCollection([{ ...obra.huella, properties: { altura: obra.altura } }])
+        : VACIO;
+    (m.getSource("obra") as GeoJSONSource).setData(data);
+  }, [obra, vista3d, listo]);
+
+  // ---------- Acciones ----------
+  async function buscarPredio(p: [number, number]) {
+    setAviso("Buscando predio en el catastro de Medellín…");
+    try {
+      const r = await fetch(`/api/predio?lng=${p[0]}&lat=${p[1]}`);
+      const j = await r.json();
+      if (!j.encontrado) {
+        setAviso(
+          j.error ??
+            "No hay predio del catastro de Medellín en ese punto. Fuera de Medellín, usa «Dibujar lote» para marcar el terreno.",
+        );
+        return;
+      }
+      const f = j.feature as Feature;
+      const poly =
+        f.geometry.type === "Polygon"
+          ? (f as Feature<Polygon>)
+          : turf.polygon((f.geometry as GeoJSON.MultiPolygon).coordinates[0]);
+      setInfoPredio(f.properties ?? null);
+      seleccionarLote(poly);
+    } catch {
+      setAviso("No se pudo consultar el catastro de Medellín en este momento.");
+    }
+  }
+
+  function cerrarDibujo() {
+    const v = verticesRef.current;
+    if (v.length < 3) return;
+    const poly = turf.polygon([[...v, v[0]]]);
+    verticesRef.current = [];
+    setVertices([]);
+    setInfoPredio(null);
+    seleccionarLote(poly);
+  }
+
+  function limpiar() {
+    verticesRef.current = [];
+    setVertices([]);
+    setLote(null);
+    setResultados(null);
+    setRelieve(null);
+    setInfoPredio(null);
+    setAviso(null);
+  }
+
+  async function seleccionarLote(poly: Feature<Polygon>) {
+    setLote(poly);
+    setAviso(null);
+    setResultados(null);
+    setRelieve(null);
+    setCargando(true);
+    mapa.current?.fitBounds(turf.bbox(poly) as [number, number, number, number], { padding: 120, maxZoom: 18, duration: 900 });
+    const anillo = poly.geometry.coordinates[0];
+    const [res, rel] = await Promise.allSettled([
+      fetch("/api/analizar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ anillo }),
+      }).then((r) => r.json()),
+      analizarRelieve(poly),
+    ]);
+    if (res.status === "fulfilled") setResultados(res.value.resultados ?? []);
+    else setResultados([]);
+    if (rel.status === "fulfilled") setRelieve(rel.value);
+    setCargando(false);
+  }
+
+  // ---------- Veredicto preliminar ----------
+  const veredicto = useMemo(() => {
+    if (!resultados) return null;
+    const alertas: string[] = [];
+    const dudas: string[] = [];
+    for (const r of resultados) {
+      if (r.estado === "error") {
+        dudas.push(`${r.nombre} (${r.entidad}) no respondió`);
+        continue;
+      }
+      if (r.tipo === "restriccion" && r.hallazgos.length) alertas.push("Cruza con un área protegida");
+      if (r.tipo === "amenaza") {
+        const txt = JSON.stringify(r.hallazgos).toLowerCase();
+        if (/\balta\b|"a"|muy alta/.test(txt)) alertas.push(`Amenaza alta por movimientos en masa (${r.entidad})`);
+        else if (/\bmedia\b/.test(txt)) dudas.push(`Amenaza media por movimientos en masa (${r.entidad})`);
+      }
+      if (r.tipo === "norma") {
+        const txt = JSON.stringify(r.hallazgos).toLowerCase();
+        if (txt.includes("protecci")) alertas.push("Suelo de protección según el POT");
+      }
+    }
+    if (relieve && relieve.pendientePromedio > 45) alertas.push(`Pendiente muy fuerte (${fmt(relieve.pendientePromedio)} % promedio)`);
+    else if (relieve && relieve.pendientePromedio > 25) dudas.push(`Pendiente considerable (${fmt(relieve.pendientePromedio)} % promedio)`);
+    const nivel = alertas.length ? "rojo" : dudas.length ? "amarillo" : "verde";
+    return { nivel, alertas, dudas };
+  }, [resultados, relieve]);
+
+  const precioUpra = resultados?.find((r) => r.id === "precios_upra");
+  const areaLote = lote ? turf.area(lote) : 0;
+  const valorNum = Number(valorM2.replace(/\D/g, ""));
+
+  return (
+    <div className="app">
+      <aside className="panel">
+        <header>
+          <h1>
+            Lote Suchen <span>Antioquia · MVP</span>
+          </h1>
+          <p>Busca un terreno, revisa sus restricciones y proyecta la obra.</p>
+        </header>
+
+        <section>
+          <h2>1. Elige el lote</h2>
+          <div className="seg">
+            <button className={modo === "predio" ? "on" : ""} onClick={() => setModo("predio")}>
+              Tocar predio
+            </button>
+            <button className={modo === "dibujar" ? "on" : ""} onClick={() => setModo("dibujar")}>
+              Dibujar lote
+            </button>
+          </div>
+          <p className="ayuda">
+            {modo === "predio"
+              ? "Toca un predio en Medellín (acércate hasta ver los linderos azules)."
+              : "Toca el mapa para marcar las esquinas del terreno y luego ciérralo."}
+          </p>
+          {modo === "dibujar" && (
+            <div className="fila">
+              <button className="primario" disabled={vertices.length < 3} onClick={cerrarDibujo}>
+                Cerrar lote ({vertices.length} puntos)
+              </button>
+              <button onClick={limpiar}>Borrar</button>
+            </div>
+          )}
+          {aviso && <p className="aviso">{aviso}</p>}
+        </section>
+
+        {lote && (
+          <section>
+            <h2>2. Diagnóstico preliminar</h2>
+            <div className="datos">
+              <div>
+                <b>{fmt(areaLote)} m²</b>
+                <small>{fmt(areaLote / 10000, 2)} ha</small>
+              </div>
+              {relieve && (
+                <div>
+                  <b>{fmt(relieve.pendientePromedio)} %</b>
+                  <small>pendiente prom. (máx {fmt(relieve.pendienteMax)} %)</small>
+                </div>
+              )}
+              {relieve && (
+                <div>
+                  <b>{fmt(relieve.elevMedia)} m</b>
+                  <small>
+                    altitud ({fmt(relieve.elevMin)}–{fmt(relieve.elevMax)})
+                  </small>
+                </div>
+              )}
+            </div>
+            {infoPredio && (
+              <p className="meta">
+                Predio CBML {String(infoPredio.cbml ?? "—")} · {String(infoPredio.tipo_lote ?? "")}{" "}
+                {infoPredio.area_lote ? `· área catastral ${fmt(Number(infoPredio.area_lote))} m²` : ""}
+              </p>
+            )}
+
+            {cargando && <p className="cargando">Consultando fuentes oficiales…</p>}
+
+            {veredicto && (
+              <div className={`veredicto ${veredicto.nivel}`}>
+                <strong>
+                  {veredicto.nivel === "verde"
+                    ? "Sin restricciones encontradas"
+                    : veredicto.nivel === "amarillo"
+                      ? "Revisar antes de comprar"
+                      : "Restricciones importantes"}
+                </strong>
+                <ul>
+                  {veredicto.alertas.map((a) => (
+                    <li key={a}>⛔ {a}</li>
+                  ))}
+                  {veredicto.dudas.map((a) => (
+                    <li key={a}>⚠️ {a}</li>
+                  ))}
+                </ul>
+                <small>
+                  Cruce automático con datos públicos. No reemplaza el certificado de tradición, el concepto de
+                  norma urbanística ni un estudio de suelos.
+                </small>
+              </div>
+            )}
+
+            {resultados && (
+              <details className="fuentes" open={false}>
+                <summary>Detalle por fuente</summary>
+                {resultados.map((r) => (
+                  <div key={r.id} className="fuente">
+                    <div className="fuente-cab">
+                      <span>{r.nombre}</span>
+                      <em className={r.estado}>
+                        {r.estado === "error" ? "sin respuesta" : r.hallazgos.length ? `${r.hallazgos.length} hallazgo(s)` : "nada"}
+                      </em>
+                    </div>
+                    {r.hallazgos.slice(0, 4).map((h, i) => (
+                      <dl key={i}>
+                        {Object.entries(h.atributos)
+                          .slice(0, 6)
+                          .map(([k, v]) => (
+                            <div key={k}>
+                              <dt>{k}</dt>
+                              <dd>{String(v)}</dd>
+                            </div>
+                          ))}
+                      </dl>
+                    ))}
+                  </div>
+                ))}
+              </details>
+            )}
+          </section>
+        )}
+
+        {lote && (
+          <section>
+            <h2>3. Precio estimado</h2>
+            {precioUpra?.estado === "ok" && precioUpra.hallazgos.length > 0 ? (
+              <p className="meta">
+                Rango UPRA (tierra rural, millones COP/ha):{" "}
+                <b>{Object.values(precioUpra.hallazgos[0].atributos).map(String).join(" · ")}</b>
+              </p>
+            ) : (
+              <p className="meta">
+                {precioUpra?.estado === "error"
+                  ? "El servicio de precios de la UPRA no respondió."
+                  : "Sin rango de precio UPRA para este punto (solo cubre tierra rural agropecuaria)."}
+              </p>
+            )}
+            <label className="campo">
+              Valor de referencia por m² (COP)
+              <input
+                inputMode="numeric"
+                placeholder="ej. ventas parecidas en la zona"
+                value={valorM2}
+                onChange={(e) => setValorM2(e.target.value)}
+              />
+            </label>
+            {valorNum > 0 && (
+              <p className="precio">
+                ≈ <b>{cop(valorNum * areaLote)}</b>
+              </p>
+            )}
+          </section>
+        )}
+
+        {lote && obra && (
+          <section>
+            <h2>4. Proyección de la obra</h2>
+            <div className="rejilla">
+              <label className="campo">
+                Pisos
+                <input type="number" min={1} max={40} value={pisos} onChange={(e) => setPisos(+e.target.value || 1)} />
+              </label>
+              <label className="campo">
+                Altura por piso (m)
+                <input type="number" min={2.4} max={6} step={0.1} value={alturaPiso} onChange={(e) => setAlturaPiso(+e.target.value || 3)} />
+              </label>
+              <label className="campo">
+                Índice de ocupación (%)
+                <input type="number" min={5} max={100} value={ocupacion} onChange={(e) => setOcupacion(+e.target.value || 60)} />
+              </label>
+              <label className="campo">
+                Retiro a linderos (m)
+                <input type="number" min={0} max={30} value={retiro} onChange={(e) => setRetiro(+e.target.value || 0)} />
+              </label>
+            </div>
+            <div className="datos">
+              <div>
+                <b>{fmt(obra.areaHuella)} m²</b>
+                <small>huella</small>
+              </div>
+              <div>
+                <b>{fmt(obra.areaConstruida)} m²</b>
+                <small>área construida</small>
+              </div>
+              <div>
+                <b>{fmt(obra.altura, 1)} m</b>
+                <small>altura</small>
+              </div>
+            </div>
+            {relieve && (
+              <p className="meta">
+                Explanación aproximada para nivelar el lote: <b>{fmt(relieve.movimientoTierra)} m³</b> de corte y relleno.
+              </p>
+            )}
+            {!obra.huella && <p className="aviso">Con ese retiro no queda área para construir.</p>}
+            <button className="primario ancho" onClick={() => setVista3d((v) => !v)}>
+              {vista3d ? "Volver a vista 2D" : "Ver el lote con la obra en 3D"}
+            </button>
+            <p className="ayuda">Usa clic derecho (o dos dedos) para girar la cámara.</p>
+          </section>
+        )}
+
+        <section>
+          <h2>Capas</h2>
+          <div className="seg">
+            <button className={satelite ? "on" : ""} onClick={() => setSatelite(true)}>
+              Satélite
+            </button>
+            <button className={!satelite ? "on" : ""} onClick={() => setSatelite(false)}>
+              Mapa
+            </button>
+          </div>
+          {FUENTES.map((f) => (
+            <label key={f.id} className="capa">
+              <input
+                type="checkbox"
+                checked={!!capasOn[f.id]}
+                onChange={(e) => setCapasOn((c) => ({ ...c, [f.id]: e.target.checked }))}
+              />
+              <i style={{ background: f.color }} />
+              <span>
+                {f.nombre}
+                <small>
+                  {f.entidad} · {f.cobertura}
+                </small>
+              </span>
+            </label>
+          ))}
+        </section>
+
+        <footer>
+          Datos: Minambiente (RUNAP), SGC, UPRA, Alcaldía de Medellín, AWS Terrain Tiles, Esri, OpenStreetMap. Pendientes
+          calculadas con un modelo de ~30 m: sirven para comparar lotes, no para diseñar.
+        </footer>
+      </aside>
+      <div ref={contenedor} className="mapa" />
+    </div>
+  );
+}

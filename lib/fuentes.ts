@@ -1,0 +1,86 @@
+// Catálogo de fuentes públicas (servicios ArcGIS REST) usadas por el MVP.
+// Todas se consultan desde el servidor (rutas /api) para evitar problemas de CORS.
+
+export type Fuente = {
+  id: string;
+  nombre: string;
+  entidad: string;
+  cobertura: string;
+  /** URL base del MapServer */
+  url: string;
+  /** Capas a mostrar/consultar ("show:2" en export, "all:2" en identify). Vacío = todas */
+  capas?: string;
+  /** Qué significa encontrar algo aquí para el lote */
+  tipo: "restriccion" | "amenaza" | "norma" | "precio" | "predios";
+  color: string;
+  opacidadDefecto: number;
+};
+
+export const FUENTES: Fuente[] = [
+  {
+    id: "areas_protegidas",
+    nombre: "Áreas protegidas (RUNAP)",
+    entidad: "Minambiente / Parques Nacionales",
+    cobertura: "Colombia",
+    url: "https://geo.minambiente.gov.co/server/rest/services/OTL/OTL_Area_Protegida/MapServer",
+    capas: "0",
+    tipo: "restriccion",
+    color: "#2f8f4e",
+    opacidadDefecto: 0.55,
+  },
+  {
+    id: "amenaza_sgc",
+    nombre: "Amenaza por movimientos en masa 1:100.000",
+    entidad: "Servicio Geológico Colombiano",
+    cobertura: "Colombia",
+    url: "https://srvags.sgc.gov.co/arcgis/rest/services/Mapa_Nacional_Amenaza_Mov_Masa_100K/Mapa_Nacional_Amenaza_Movimientos_Masa_100K/MapServer",
+    tipo: "amenaza",
+    color: "#c2410c",
+    opacidadDefecto: 0.45,
+  },
+  {
+    id: "precios_upra",
+    nombre: "Precios comerciales tierra rural",
+    entidad: "UPRA",
+    cobertura: "Antioquia (rural)",
+    url: "https://geoservicios.upra.gov.co/arcgis/rest/services/mercado_tierras_rurales/rango_precios_antioquia/MapServer",
+    tipo: "precio",
+    color: "#a16207",
+    opacidadDefecto: 0.45,
+  },
+  {
+    id: "catastro_mdl",
+    nombre: "Predios (catastro Medellín)",
+    entidad: "Alcaldía de Medellín",
+    cobertura: "Medellín",
+    url: "https://www.medellin.gov.co/servidormapas/rest/services/ServiciosCatastro/ide_catastro/MapServer",
+    capas: "5",
+    tipo: "predios",
+    color: "#1d4ed8",
+    opacidadDefecto: 0.8,
+  },
+  {
+    id: "amenaza_mdl",
+    nombre: "Amenaza movimientos en masa (POT)",
+    entidad: "Alcaldía de Medellín",
+    cobertura: "Medellín",
+    url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_05_Amenazas_Movimientos_Masa/MapServer",
+    capas: "2",
+    tipo: "amenaza",
+    color: "#dc2626",
+    opacidadDefecto: 0.45,
+  },
+  {
+    id: "suelo_mdl",
+    nombre: "Clasificación del suelo (POT)",
+    entidad: "Alcaldía de Medellín",
+    cobertura: "Medellín",
+    url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_02_Clasificacion_Suelo/MapServer",
+    capas: "0",
+    tipo: "norma",
+    color: "#7c3aed",
+    opacidadDefecto: 0.4,
+  },
+];
+
+export const fuentePorId = (id: string) => FUENTES.find((f) => f.id === id);
