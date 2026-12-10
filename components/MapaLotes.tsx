@@ -83,6 +83,15 @@ export default function MapaLotes() {
             maxzoom: 19,
             attribution: "Imágenes © Esri, Maxar, Earthstar Geographics",
           },
+          nombres: {
+            type: "raster",
+            tiles: [
+              "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+            ],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "Nombres © Esri",
+          },
           dem: {
             type: "raster-dem",
             tiles: [TERRARIUM],
@@ -119,6 +128,7 @@ export default function MapaLotes() {
             minzoom: f.cobertura === "Medellín" ? 13 : 0,
             paint: { "raster-opacity": f.opacidadDefecto },
           })),
+          { id: "nombres", type: "raster", source: "nombres" },
         ],
       },
     });
@@ -190,6 +200,7 @@ export default function MapaLotes() {
     if (!m || !listo) return;
     m.setLayoutProperty("sat", "visibility", satelite ? "visible" : "none");
     m.setLayoutProperty("osm", "visibility", satelite ? "none" : "visible");
+    m.setLayoutProperty("nombres", "visibility", satelite ? "visible" : "none");
     for (const f of FUENTES) m.setLayoutProperty(`f_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
   }, [satelite, capasOn, listo]);
 
