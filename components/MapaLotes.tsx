@@ -13,6 +13,7 @@ const ZOOM_VECTOR = 14;
 const ANTIOQUIA: [number, number, number, number] = [-77.2, 5.4, -73.8, 8.9];
 const aplica = (f: Fuente, m: MunicipioId | "") => !m || !f.municipio || f.municipio === m;
 import { TERRARIUM, analizarRelieve, type Relieve } from "@/lib/dem";
+import { rpc } from "@/lib/supabase";
 
 type Hallazgo = { capa: string; atributos: Record<string, unknown> };
 type ResultadoFuente = {
@@ -271,6 +272,22 @@ export default function MapaLotes() {
     const id = ++pedidoVector.current;
     for (const f of FUENTES_VECTOR) {
       if (!capasRef.current[f.id] || !aplica(f, municipioRef.current)) continue;
+      if (f.supabase) {
+        // Linderos desde la base propia: más rápido y simplificados según el zoom.
+        const z = m.getZoom();
+        const tolerancia = z >= 17 ? 0.000001 : z >= 16 ? 0.000003 : z >= 15 ? 0.000008 : 0.00002;
+        try {
+          const fc = await rpc<GeoJSON.FeatureCollection>("predios_bbox", {
+            minx: b.getWest(), miny: b.getSouth(), maxx: b.getEast(), maxy: b.getNorth(),
+            mun: f.municipio ?? null, tolerancia, limite: 6000,
+          });
+          if (id !== pedidoVector.current) return;
+          (m.getSource(`v_${f.id}`) as GeoJSONSource | undefined)?.setData(fc);
+        } catch {
+          /* si falla, se deja lo que había */
+        }
+        continue;
+      }
       const capas = (f.capas ?? "0").split(",");
       const partes = await Promise.allSettled(
         capas.map(async (c) => {

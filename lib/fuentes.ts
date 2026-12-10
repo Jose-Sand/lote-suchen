@@ -27,6 +27,8 @@ export type Fuente = {
   campos?: string[];
   /** Municipio al que pertenece la fuente (vacío = cubre todo el departamento o el país) */
   municipio?: MunicipioId;
+  /** Linderos servidos desde la base propia (Supabase) en vez del servicio original */
+  supabase?: boolean;
   /** Cómo dibujar una fuente vector: solo borde o relleno suave */
   estilo?: "linea" | "relleno";
 };
@@ -76,7 +78,10 @@ export const FUENTES: Fuente[] = [
     capas: "5",
     tipo: "predios",
     color: "#1d4ed8",
-    opacidadDefecto: 0.8,
+    opacidadDefecto: 0.9,
+    modo: "vector",
+    estilo: "linea",
+    supabase: true,
   },
   {
     id: "catastro_retiro",
@@ -92,6 +97,7 @@ export const FUENTES: Fuente[] = [
     modo: "vector",
     campos: ["npn"],
     estilo: "linea",
+    supabase: true,
   },
   {
     id: "tratamientos_retiro",

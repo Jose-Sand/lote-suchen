@@ -1,4 +1,5 @@
 import { fuentePorId } from "@/lib/fuentes";
+import { rpc } from "@/lib/supabase";
 
 type Predio = {
   fuente: string;
@@ -20,6 +21,27 @@ export async function GET(req: Request) {
   }
 
   const municipio = sp.get("municipio");
+
+  // 1) Base propia en Supabase (rápida). 2) Si no está ahí, el catastro en vivo.
+  try {
+    const f = await rpc<GeoJSON.Feature | null>("predio_en_punto", { lng, lat, mun: municipio || null }, 6000);
+    if (f && f.geometry) {
+      const p = (f.properties ?? {}) as Record<string, unknown>;
+      const esRetiro = p.municipio === "retiro";
+      const props: Predio = {
+        fuente: esRetiro ? "Catastro de El Retiro" : "Catastro de Medellín",
+        codigo: p.codigo ? `${esRetiro ? "NPN" : "CBML"} ${p.codigo}` : undefined,
+        area: p.area != null ? Number(p.area) : undefined,
+        tipo: (p.tipo as string) ?? undefined,
+        matricula: (p.matricula as string) ?? undefined,
+        ficha: (p.ficha as string) ?? undefined,
+      };
+      return Response.json({ encontrado: true, feature: { ...f, properties: props }, origen: "supabase" });
+    }
+  } catch {
+    // se sigue con el catastro en vivo
+  }
+
   const consultas: (() => Promise<GeoJSON.Feature | null>)[] = [];
   if (!municipio || municipio === "medellin") consultas.push(() => medellin(lng, lat));
   if (!municipio || municipio === "retiro") consultas.push(() => retiro(lng, lat, "4"), () => retiro(lng, lat, "5"));
