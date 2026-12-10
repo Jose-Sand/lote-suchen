@@ -22,7 +22,7 @@ export type Fuente = {
   color: string;
   opacidadDefecto: number;
   /** "imagen" = MapServer /export vía proxy; "vector" = FeatureServer consultado como GeoJSON */
-  modo?: "imagen" | "vector";
+  modo?: "imagen" | "vector" | "teselas";
   /** Campos a pedir/mostrar (solo fuentes vector) */
   campos?: string[];
   /** Municipio al que pertenece la fuente (vacío = cubre todo el departamento o el país) */
@@ -79,9 +79,7 @@ export const FUENTES: Fuente[] = [
     tipo: "predios",
     color: "#1d4ed8",
     opacidadDefecto: 0.9,
-    modo: "vector",
-    estilo: "linea",
-    supabase: true,
+    modo: "teselas",
   },
   {
     id: "catastro_retiro",

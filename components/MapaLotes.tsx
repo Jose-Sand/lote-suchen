@@ -7,7 +7,8 @@ import * as turf from "@turf/turf";
 import type { Feature, Polygon } from "geojson";
 import { FUENTES, MUNICIPIOS, type Fuente, type MunicipioId } from "@/lib/fuentes";
 
-const FUENTES_IMAGEN = FUENTES.filter((f) => f.modo !== "vector");
+const FUENTES_IMAGEN = FUENTES.filter((f) => !f.modo || f.modo === "imagen");
+const FUENTES_TESELAS = FUENTES.filter((f) => f.modo === "teselas");
 const FUENTES_VECTOR = FUENTES.filter((f) => f.modo === "vector");
 const ZOOM_VECTOR = 14;
 const ANTIOQUIA: [number, number, number, number] = [-77.2, 5.4, -73.8, 8.9];
@@ -38,8 +39,9 @@ export default function MapaLotes() {
 
   const [listo, setListo] = useState(false);
   const [modo, setModo] = useState<Modo>("predio");
-  const [municipio, setMunicipio] = useState<MunicipioId | "">("");
-  const municipioRef = useRef<MunicipioId | "">("");
+  // Por ahora la app trabaja solo con Medellín.
+  const municipio: MunicipioId | "" = "medellin";
+  const municipioRef = useRef<MunicipioId | "">("medellin");
   const [satelite, setSatelite] = useState(true);
   const [vista3d, setVista3d] = useState(false);
   const [capasOn, setCapasOn] = useState<Record<string, boolean>>({
@@ -75,8 +77,9 @@ export default function MapaLotes() {
     const origen = window.location.origin;
     const m = new maplibregl.Map({
       container: contenedor.current,
-      center: [-75.52, 6.2],
-      zoom: 9.2,
+      center: [-75.58, 6.25],
+      zoom: 12,
+      minZoom: 11,
       maxPitch: 80,
       attributionControl: { compact: true },
       style: {
@@ -170,6 +173,23 @@ export default function MapaLotes() {
           });
         }
       }
+      for (const f of FUENTES_TESELAS) {
+        m.addSource(`t_${f.id}`, {
+          type: "vector",
+          tiles: [`${window.location.origin}/api/teselas/{z}/{x}/{y}`],
+          minzoom: 14,
+          maxzoom: 16,
+          attribution: f.entidad,
+        });
+        m.addLayer({
+          id: `t_${f.id}`,
+          type: "line",
+          source: `t_${f.id}`,
+          "source-layer": "predios",
+          minzoom: 14,
+          paint: { "line-color": f.color, "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.4, 17, 1.4], "line-opacity": f.opacidadDefecto },
+        });
+      }
       m.addSource("lote", { type: "geojson", data: VACIO });
       m.addSource("borrador", { type: "geojson", data: VACIO });
       m.addSource("obra", { type: "geojson", data: VACIO });
@@ -239,6 +259,7 @@ export default function MapaLotes() {
     const ver = (f: Fuente) => (capasOn[f.id] && aplica(f, municipio) ? "visible" : "none");
     for (const f of FUENTES_IMAGEN) m.setLayoutProperty(`f_${f.id}`, "visibility", ver(f));
     for (const f of FUENTES_VECTOR) m.setLayoutProperty(`v_${f.id}`, "visibility", ver(f));
+    for (const f of FUENTES_TESELAS) m.setLayoutProperty(`t_${f.id}`, "visibility", ver(f));
     municipioRef.current = municipio;
     capasRef.current = capasOn;
     cargarVectores();
@@ -524,34 +545,10 @@ export default function MapaLotes() {
       <aside className="panel">
         <header>
           <h1>
-            Lote Suchen <span>Antioquia · MVP</span>
+            Lote Suchen <span>Medellín · MVP</span>
           </h1>
           <p>Busca un terreno, revisa sus restricciones y proyecta la obra.</p>
         </header>
-
-        <section>
-          <h2>Municipio</h2>
-          <select
-            className="selector"
-            value={municipio}
-            onChange={(e) => {
-              limpiar();
-              setMunicipio(e.target.value as MunicipioId | "");
-            }}
-          >
-            <option value="">Toda Antioquia</option>
-            {MUNICIPIOS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nombre}
-              </option>
-            ))}
-          </select>
-          <p className="ayuda">
-            {municipio
-              ? "Solo se cargan y consultan las capas de este municipio y las nacionales."
-              : "Elige un municipio para ir directo a él y cargar solo sus datos."}
-          </p>
-        </section>
 
         <section>
           <h2>1. Elige el lote</h2>
@@ -565,7 +562,7 @@ export default function MapaLotes() {
           </div>
           <p className="ayuda">
             {modo === "predio"
-              ? "Toca un predio en Medellín o El Retiro (acércate hasta ver los linderos)."
+              ? "Toca un predio en Medellín (acércate hasta ver los linderos)."
               : "Toca el mapa para marcar las esquinas del terreno y luego ciérralo."}
           </p>
           {modo === "dibujar" && (
