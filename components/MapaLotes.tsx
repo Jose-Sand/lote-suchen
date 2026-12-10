@@ -5,11 +5,13 @@ import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import * as turf from "@turf/turf";
 import type { Feature, Polygon } from "geojson";
-import { FUENTES } from "@/lib/fuentes";
+import { FUENTES, MUNICIPIOS, type Fuente, type MunicipioId } from "@/lib/fuentes";
 
 const FUENTES_IMAGEN = FUENTES.filter((f) => f.modo !== "vector");
 const FUENTES_VECTOR = FUENTES.filter((f) => f.modo === "vector");
 const ZOOM_VECTOR = 14;
+const ANTIOQUIA: [number, number, number, number] = [-77.2, 5.4, -73.8, 8.9];
+const aplica = (f: Fuente, m: MunicipioId | "") => !m || !f.municipio || f.municipio === m;
 import { TERRARIUM, analizarRelieve, type Relieve } from "@/lib/dem";
 
 type Hallazgo = { capa: string; atributos: Record<string, unknown> };
@@ -35,6 +37,8 @@ export default function MapaLotes() {
 
   const [listo, setListo] = useState(false);
   const [modo, setModo] = useState<Modo>("predio");
+  const [municipio, setMunicipio] = useState<MunicipioId | "">("");
+  const municipioRef = useRef<MunicipioId | "">("");
   const [satelite, setSatelite] = useState(true);
   const [vista3d, setVista3d] = useState(false);
   const [capasOn, setCapasOn] = useState<Record<string, boolean>>({
@@ -231,11 +235,30 @@ export default function MapaLotes() {
     m.setLayoutProperty("sat", "visibility", satelite ? "visible" : "none");
     m.setLayoutProperty("osm", "visibility", satelite ? "none" : "visible");
     m.setLayoutProperty("nombres", "visibility", satelite ? "visible" : "none");
-    for (const f of FUENTES_IMAGEN) m.setLayoutProperty(`f_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
-    for (const f of FUENTES_VECTOR) m.setLayoutProperty(`v_${f.id}`, "visibility", capasOn[f.id] ? "visible" : "none");
+    const ver = (f: Fuente) => (capasOn[f.id] && aplica(f, municipio) ? "visible" : "none");
+    for (const f of FUENTES_IMAGEN) m.setLayoutProperty(`f_${f.id}`, "visibility", ver(f));
+    for (const f of FUENTES_VECTOR) m.setLayoutProperty(`v_${f.id}`, "visibility", ver(f));
+    municipioRef.current = municipio;
     capasRef.current = capasOn;
     cargarVectores();
-  }, [satelite, capasOn, listo]);
+  }, [satelite, capasOn, municipio, listo]);
+
+  // Al elegir un municipio: centrar el mapa allí y no dejar salir de sus límites.
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    const mun = MUNICIPIOS.find((x) => x.id === municipio);
+    const lim = mun?.limites ?? ANTIOQUIA;
+    const pad = mun ? 0.03 : 0.5;
+    m.setMaxBounds(null);
+    m.fitBounds(lim, { padding: 30, duration: 900 });
+    m.once("moveend", () =>
+      m.setMaxBounds([
+        [lim[0] - pad, lim[1] - pad],
+        [lim[2] + pad, lim[3] + pad],
+      ]),
+    );
+  }, [municipio, listo]);
 
   // Linderos de catastros publicados como FeatureServer: se piden solo para la zona visible.
   const capasRef = useRef(capasOn);
@@ -247,7 +270,7 @@ export default function MapaLotes() {
     const env = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(",");
     const id = ++pedidoVector.current;
     for (const f of FUENTES_VECTOR) {
-      if (!capasRef.current[f.id]) continue;
+      if (!capasRef.current[f.id] || !aplica(f, municipioRef.current)) continue;
       const capas = (f.capas ?? "0").split(",");
       const partes = await Promise.allSettled(
         capas.map(async (c) => {
@@ -342,7 +365,8 @@ export default function MapaLotes() {
   async function buscarPredio(p: [number, number]) {
     setAviso("Buscando el predio en el catastro…");
     try {
-      const r = await fetch(`/api/predio?lng=${p[0]}&lat=${p[1]}`);
+      const mun = municipioRef.current ? `&municipio=${municipioRef.current}` : "";
+      const r = await fetch(`/api/predio?lng=${p[0]}&lat=${p[1]}${mun}`);
       const j = await r.json();
       if (!j.encontrado) {
         setAviso(
@@ -395,7 +419,7 @@ export default function MapaLotes() {
       fetch("/api/analizar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ anillo }),
+        body: JSON.stringify({ anillo, municipio: municipioRef.current }),
       }).then((r) => r.json()),
       analizarRelieve(poly),
     ]);
@@ -487,6 +511,30 @@ export default function MapaLotes() {
           </h1>
           <p>Busca un terreno, revisa sus restricciones y proyecta la obra.</p>
         </header>
+
+        <section>
+          <h2>Municipio</h2>
+          <select
+            className="selector"
+            value={municipio}
+            onChange={(e) => {
+              limpiar();
+              setMunicipio(e.target.value as MunicipioId | "");
+            }}
+          >
+            <option value="">Toda Antioquia</option>
+            {MUNICIPIOS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nombre}
+              </option>
+            ))}
+          </select>
+          <p className="ayuda">
+            {municipio
+              ? "Solo se cargan y consultan las capas de este municipio y las nacionales."
+              : "Elige un municipio para ir directo a él y cargar solo sus datos."}
+          </p>
+        </section>
 
         <section>
           <h2>1. Elige el lote</h2>
@@ -724,7 +772,7 @@ export default function MapaLotes() {
               Mapa
             </button>
           </div>
-          {FUENTES.map((f) => (
+          {FUENTES.filter((f) => aplica(f, municipio)).map((f) => (
             <label key={f.id} className="capa">
               <input
                 type="checkbox"

@@ -1,6 +1,13 @@
 // Catálogo de fuentes públicas (servicios ArcGIS REST) usadas por el MVP.
 // Todas se consultan desde el servidor (rutas /api) para evitar problemas de CORS.
 
+export type MunicipioId = "medellin" | "retiro";
+
+export const MUNICIPIOS: { id: MunicipioId; nombre: string; limites: [number, number, number, number] }[] = [
+  { id: "medellin", nombre: "Medellín", limites: [-75.72, 6.16, -75.47, 6.38] },
+  { id: "retiro", nombre: "El Retiro", limites: [-75.58, 5.93, -75.37, 6.12] },
+];
+
 export type Fuente = {
   id: string;
   nombre: string;
@@ -18,6 +25,8 @@ export type Fuente = {
   modo?: "imagen" | "vector";
   /** Campos a pedir/mostrar (solo fuentes vector) */
   campos?: string[];
+  /** Municipio al que pertenece la fuente (vacío = cubre todo el departamento o el país) */
+  municipio?: MunicipioId;
   /** Cómo dibujar una fuente vector: solo borde o relleno suave */
   estilo?: "linea" | "relleno";
 };
@@ -62,6 +71,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Predios (catastro Medellín)",
     entidad: "Alcaldía de Medellín",
     cobertura: "Medellín",
+    municipio: "medellin",
     url: "https://www.medellin.gov.co/servidormapas/rest/services/ServiciosCatastro/ide_catastro/MapServer",
     capas: "5",
     tipo: "predios",
@@ -73,6 +83,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Predios (catastro El Retiro)",
     entidad: "Alcaldía de El Retiro",
     cobertura: "El Retiro",
+    municipio: "retiro",
     url: "https://services5.arcgis.com/sW8pTuQa4miJB8KJ/arcgis/rest/services/Catastro/FeatureServer",
     capas: "4,5", // 4 = terreno rural, 5 = terreno urbano
     tipo: "predios",
@@ -87,6 +98,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Tratamientos urbanísticos y pisos (PBOT)",
     entidad: "Alcaldía de El Retiro",
     cobertura: "El Retiro (urbano)",
+    municipio: "retiro",
     url: RETIRO_PBOT,
     capas: "3",
     tipo: "norma",
@@ -101,6 +113,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Zonificación ambiental POMCA",
     entidad: "Cornare / Alcaldía de El Retiro",
     cobertura: "El Retiro",
+    municipio: "retiro",
     url: RETIRO_PBOT,
     capas: "15",
     tipo: "norma",
@@ -115,6 +128,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Amenaza movimientos en masa (POT)",
     entidad: "Alcaldía de Medellín",
     cobertura: "Medellín",
+    municipio: "medellin",
     url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_05_Amenazas_Movimientos_Masa/MapServer",
     capas: "2",
     tipo: "amenaza",
@@ -126,6 +140,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Tratamientos y aprovechamientos (POT)",
     entidad: "Alcaldía de Medellín",
     cobertura: "Medellín",
+    municipio: "medellin",
     url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_22_Tratamientos_Urbanos/MapServer",
     capas: "0",
     tipo: "norma",
@@ -137,6 +152,7 @@ export const FUENTES: Fuente[] = [
     nombre: "Clasificación del suelo (POT)",
     entidad: "Alcaldía de Medellín",
     cobertura: "Medellín",
+    municipio: "medellin",
     url: "https://www.medellin.gov.co/servidormapas/rest/services/ordenamiento_ter/VM_02_Clasificacion_Suelo/MapServer",
     capas: "0",
     tipo: "norma",

@@ -19,11 +19,10 @@ export async function GET(req: Request) {
     return Response.json({ error: "coordenadas inválidas" }, { status: 400 });
   }
 
-  const consultas: (() => Promise<GeoJSON.Feature | null>)[] = [
-    () => medellin(lng, lat),
-    () => retiro(lng, lat, "4"),
-    () => retiro(lng, lat, "5"),
-  ];
+  const municipio = sp.get("municipio");
+  const consultas: (() => Promise<GeoJSON.Feature | null>)[] = [];
+  if (!municipio || municipio === "medellin") consultas.push(() => medellin(lng, lat));
+  if (!municipio || municipio === "retiro") consultas.push(() => retiro(lng, lat, "4"), () => retiro(lng, lat, "5"));
   // Se consultan en paralelo y se toma el primero que tenga predio.
   const res = await Promise.allSettled(consultas.map((c) => c()));
   for (const r of res) {

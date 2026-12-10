@@ -21,7 +21,9 @@ export async function POST(req: Request) {
   const ext = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   const pad = 0.01;
 
-  const fuentes = FUENTES.filter((f) => f.tipo !== "predios");
+  // Si el usuario eligió un municipio, solo se consultan las fuentes nacionales y las de ese municipio.
+  const municipio: string | undefined = body?.municipio || undefined;
+  const fuentes = FUENTES.filter((f) => f.tipo !== "predios" && (!municipio || !f.municipio || f.municipio === municipio));
   const resultados = await Promise.all(
     fuentes.map((f) => (f.modo === "vector" ? consultarVector(f, anillo) : identificar(f, anillo, ext, pad))),
   );
